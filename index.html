@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Mini Minecraft 3D Optimized</title>
+<style>
+body{margin:0;overflow:hidden;background:#87CEEB;}
+#ui{
+position:absolute;
+top:10px;
+left:10px;
+color:white;
+font-family:Arial;
+font-size:14px;
+}
+</style>
+</head>
+<body>
+
+<div id="ui">
+Click to start<br>
+WASD Move | Mouse Look | Space Jump<br>
+Left Click Break | Right Click Place<br>
+1 Grass | 2 Dirt | 3 Stone
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script>
+// ----- Scene -----
+let scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87CEEB);
+let camera = new THREE.PerspectiveCamera(75,window.innerWidth/window.innerHeight,0.1,1000);
+let renderer = new THREE.WebGLRenderer();
+renderer.setSize(window.innerWidth,window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+let light = new THREE.DirectionalLight(0xffffff,1);
+light.position.set(10,20,10);
+scene.add(light);
+scene.add(new THREE.AmbientLight(0xffffff,0.5));
+
+// ----- Block Data -----
+let blockGeo = new THREE.BoxGeometry(1,1,1);
+let materials = {
+grass:new THREE.MeshLambertMaterial({color:0x44aa33}),
+dirt:new THREE.MeshLambertMaterial({color:0x8b5a2b}),
+stone:new THREE.MeshLambertMaterial({color:0x888888}),
+wood:new THREE.MeshLambertMaterial({color:0x9b6b3d}),
+leaf:new THREE.MeshLambertMaterial({color:0x2e8b57})
+};
+
+let blocks = [];
+let world = {};
+let fallingBlocks = [];
+
+function key(x,y,z){return x+","+y+","+z;}
+
+function addBlock(x,y,z,type){
+if(world[key(x,y,z)]) return;
+let cube = new THREE.Mesh(blockGeo,materials[type]);
+cube.position.set(x,y,z);
+scene.add(cube);
+blocks.push(cube);
+world[key(x,y,z)]={mesh:cube,type:type};
+if(type==="dirt" && !world[key(x,y-1,z)]) fallingBlocks.push(cube);
+}
+
+function removeBlock(x,y,z){
+let k = key(x,y,z);
+if(world[k]){
+scene.remove(world[k].mesh);
+blocks.splice(blocks.indexOf(world[k].mesh),1);
+delete world[k];
+let index = fallingBlocks.indexOf(world[k]?.mesh);
+if(index>=0) fallingBlocks.splice(index,1);
+}
+}
+
+// ----- Terrain -----
+function noise(x,z){return Math.floor(Math.sin(x*0.25)+Math.cos(z*0.25)*2);}
+function generateChunk(cx,cz){
+for(let x=0;x<16;x++){
+for(let z=0;z<16;z++){
+let wx = cx*16 + x;
+let wz = cz*16 + z;
+let h = noise(wx,wz);
+for(let y=-2;y<=h;y++){
+let type="dirt";
+if(y===h) type="grass";
+addBlock(wx,y,wz,type);
+}
+if(Math.random()<0.04){
+let treeHeight = 3 + Math.floor(Math.random()*2);
+for(let i=1;i<=treeHeight;i++) addBlock(wx,h+i,wz,"wood");
+for(let lx=-2;lx<=2;lx++) for(let lz=-2;lz<=2;lz++) for(let ly=treeHeight;ly<=treeHeight+2;ly++)
+if(Math.abs(lx)+Math.abs(lz)<4) addBlock(wx+lx,h+ly,wz+lz,"leaf");
+}
+}}
+}
+
+let generated = {};
+function updateChunks(){
+let px = Math.floor(camera.position.x/16);
+let pz = Math.floor(camera.position.z/16);
+let newGenerated = {};
+for(let x=-1;x<=1;x++){
+for(let z=-1;z<=1;z++){
+let k = (px+x)+","+(pz+z);
+if(!generated[k]) generateChunk(px+x,pz+z);
+newGenerated[k]=true;
+}}
+for(let k in generated){
+if(!newGenerated[k]){
+let [cx,cz]=k.split(",").map(Number);
+for(let bx=0;bx<16;bx++) for(let bz=0;bz<16;bz++) for(let by=-2;by<=5;by++)
+removeBlock(cx*16+bx,by,cz*16+bz);
+}}
+generated = newGenerated;
+}
+
+// ----- Player -----
+camera.position.set(0,5,5);
+let yaw=0, pitch=0;
+document.body.addEventListener("click",()=>document.body.requestPointerLock());
+document.addEventListener("mousemove",e=>{
+if(document.pointerLockElement===document.body){
+yaw -= e.movementX*0.002;
+pitch -= e.movementY*0.002;
+pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,pitch));
+camera.rotation.set(pitch,yaw,0);
+}
+});
+
+let keys={};
+document.addEventListener("keydown",e=>{
+keys[e.key.toLowerCase()]=true;
+if(e.key==="1") currentBlock="grass";
+if(e.key==="2") currentBlock="dirt";
+if(e.key==="3") currentBlock="stone";
+});
+document.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+let velY=0, onGround=false;
+function movePlayer(){
+let speed=.1;
+let forward=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+let right=new THREE.Vector3(Math.sin(yaw-Math.PI/2),0,Math.cos(yaw-Math.PI/2));
+if(keys["w"]) camera.position.add(forward.clone().multiplyScalar(speed));
+if(keys["s"]) camera.position.add(forward.clone().multiplyScalar(-speed));
+if(keys["a"]) camera.position.add(right.clone().multiplyScalar(speed));
+if(keys["d"]) camera.position.add(right.clone().multiplyScalar(-speed));
+velY -= 0.01;
+camera.position.y += velY;
+if(camera.position.y<3){camera.position.y=3; velY=0; onGround=true;}
+else onGround=false;
+if(keys[" "] && onGround) velY=.2;
+}
+
+// ----- Block Gravity -----
+function applyBlockGravity(){
+let stillFalling=[];
+for(let block of fallingBlocks){
+let [x,y,z] = [Math.round(block.position.x),Math.round(block.position.y),Math.round(block.position.z)];
+let below = key(x,y-1,z);
+if(!world[below]){
+removeBlock(x,y,z);
+addBlock(x,y-1,z,"dirt");
+stillFalling.push(world[key(x,y-1,z)].mesh);
+}}
+fallingBlocks = stillFalling;
+}
+
+// ----- Block Interaction -----
+let raycaster = new THREE.Raycaster();
+let currentBlock="grass";
+document.addEventListener("mousedown",e=>{
+raycaster.setFromCamera(new THREE.Vector2(0,0),camera);
+let hit=raycaster.intersectObjects(blocks);
+if(hit.length>0){
+let obj=hit[0].object;
+let x=Math.round(obj.position.x), y=Math.round(obj.position.y), z=Math.round(obj.position.z);
+if(e.button===0) removeBlock(x,y,z);
+if(e.button===2){
+let p = hit[0].point.clone().add(hit[0].face.normal);
+addBlock(Math.round(p.x),Math.round(p.y),Math.round(p.z),currentBlock);
+}}});
+document.addEventListener("contextmenu",e=>e.preventDefault());
+
+// ----- Save World -----
+setInterval(()=>{localStorage.setItem("mini_mc_world",JSON.stringify(world));},5000);
+
+// ----- Animate -----
+function animate(){
+requestAnimationFrame(animate);
+movePlayer();
+applyBlockGravity();
+updateChunks();
+renderer.render(scene,camera);
+}
+animate();
+
+</script>
+</body>
+</html>
